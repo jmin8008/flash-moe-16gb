@@ -1,0 +1,33 @@
+{
+  "label": "30b-4bit-warm-extended-v3",
+  "timestamp": "2026-04-25T23:41:45",
+  "worktree": "/Users/open/workspace/flash-moe/.claude/worktrees/agent-aa5eb33d10c995d5d/metal_infer",
+  "gen_tokens": 50,
+  "runs": [
+    {
+      "returncode": 0,
+      "wall_s": 6146.631,
+      "ttft_ms": 6118641,
+      "prompt_tokens": 16254,
+      "total_tokens": 16304,
+      "gen_tokens": 50,
+      "total_time_s": 6146.13,
+      "rss_max_bytes": 644988928,
+      "peak_memory_bytes": 7167575504,
+      "page_reclaims": 78938,
+      "page_faults": 54550,
+      "ctx_switches_voluntary": 2389914,
+      "ctx_switches_involuntary": 43087563,
+      "decode_tok_per_s": 1.819,
+      "sample_output": "The passage is a repetitive story about a clever fox who studies mathematics and physics, visits the library daily, and has friends like a wise owl and a curious rabbit in a village far beyond the sev",
+      "mode": "warm",
+      "target_prompt_tokens": 16384
+    },
+    {
+      "error": "timeout after 7200s",
+      "wall_s": 7199.99133682251,
+      "mode": "warm",
+      "target_prompt_tokens": 32700
+    }
+  ]
+}

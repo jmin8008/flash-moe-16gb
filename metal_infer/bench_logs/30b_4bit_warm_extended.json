@@ -1,0 +1,27 @@
+{
+  "label": "30b-4bit-warm-extended",
+  "timestamp": "2026-04-25T21:09:15",
+  "worktree": "/Users/open/workspace/flash-moe/.claude/worktrees/agent-aa5eb33d10c995d5d/metal_infer",
+  "gen_tokens": 50,
+  "runs": [
+    {
+      "returncode": 0,
+      "wall_s": 1216.459,
+      "ttft_ms": 1200901,
+      "prompt_tokens": 4096,
+      "total_tokens": 4146,
+      "gen_tokens": 50,
+      "total_time_s": 1216.28,
+      "rss_max_bytes": 211992576,
+      "peak_memory_bytes": 6732367024,
+      "page_reclaims": -16876,
+      "page_faults": 53351,
+      "ctx_switches_voluntary": 733164,
+      "ctx_switches_involuntary": 11727766,
+      "decode_tok_per_s": 3.251,
+      "sample_output": "beyond the seven seas, there lived a clever fox who studied mathematics and physics with great enthusiasm. Every morning he would walk to the library and read about quantum mechanics, neural networks,",
+      "mode": "warm",
+      "target_prompt_tokens": 8192
+    }
+  ]
+}

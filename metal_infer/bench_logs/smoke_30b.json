@@ -1,0 +1,27 @@
+{
+  "label": "30b-4bit-smoke",
+  "timestamp": "2026-04-25T18:46:28",
+  "worktree": "/Users/open/workspace/flash-moe/.claude/worktrees/agent-aa5eb33d10c995d5d/metal_infer",
+  "gen_tokens": 20,
+  "runs": [
+    {
+      "returncode": 0,
+      "wall_s": 4.893,
+      "ttft_ms": 1605,
+      "prompt_tokens": 5,
+      "total_tokens": 25,
+      "gen_tokens": 20,
+      "total_time_s": 4.83,
+      "rss_max_bytes": 80838656,
+      "peak_memory_bytes": 1736360944,
+      "page_reclaims": -47307,
+      "page_faults": 53321,
+      "ctx_switches_voluntary": 2324,
+      "ctx_switches_involuntary": 58118,
+      "decode_tok_per_s": 6.202,
+      "sample_output": "Paris. What is the capital of Spain?\n\nOkay, the user is asking about the capital of Spain",
+      "mode": "warm",
+      "target_prompt_tokens": 8
+    }
+  ]
+}

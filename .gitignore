@@ -35,3 +35,22 @@ logs/
 metal_infer/test_lzfse
 metal_infer/repack_experts_lz4
 metal_infer/routing_data.bin
+
+# Large model weight directories (not for git — recreate with download/repack scripts)
+metal_infer/packed_experts/
+metal_infer/packed_experts_30b_2bit/
+metal_infer/qwen3_30b_src/
+
+# External cloned repos (not part of this project)
+mistral.rs/
+shimmy/
+eLLM/
+hipfire/
+llm_rustformer/
+
+# Local agent / tool state
+.claude/
+.nexus/
+
+# External reference papers
+paper/2604.26557v1.pdf

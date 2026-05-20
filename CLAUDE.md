@@ -6,6 +6,41 @@ Pure C/Metal inference engine that runs **Qwen3.5-397B-A17B** (a 397 billion par
 
 The entire 209GB model streams from SSD through a custom Metal compute pipeline. No Python. No frameworks. Just C, Objective-C, and hand-tuned Metal shaders.
 
+## Current Working Environment
+
+> **Important for agents**: this repository is now active on a *different* machine than the original benchmark hardware. Read this before assuming you can reproduce paper results here.
+
+- **Current machine**: Mac mini M4, **16GB RAM** (Mac16,10) — active development for 30B/235B ports and the swap-bench experiment.
+- **Original paper benchmark**: MacBook Pro M3 Max, 48GB RAM — where the 4.36 tok/s @ 397B result was achieved. Section *Original Benchmark Hardware* below describes that environment.
+
+**Current focus**:
+- `port_16gb/` — Qwen3-30B-A3B and Qwen3-235B-A22B porting to 16GB.
+- `/Users/open/workspace/swap-bench/` — Mac mini swap cliff benchmark (Ollama / MLX-LM / flash-moe × Dense / MoE × 3-40GB). See `swap-bench/DESIGN.md`.
+
+### swap-bench 작업 프로토콜 (절대 잊지 말 것, 2026-05-07~)
+
+> **1순위**: `swap-bench/DESIGN.md`의 전체 매트릭스를 **빠짐없이** 채운다. 메트릭 / 메소드 / 셀 어느 것도 임의로 생략하지 않는다. 생략 시 명시적으로 N/A + 사유.
+
+**3개 메소드 트랙은 모두 진행 (어느 하나도 누락하지 않음)**:
+1. **Ollama** (llama.cpp 백엔드) — 진행 중
+2. **MLX-LM** — 별도 트랙, 별도 모델 다운로드 필요
+3. **flash-moe** — `metal_infer/` 바이너리, `tokenizer.bin` / `vocab.bin` 생성 후 사용
+
+**각 셀의 전체 메트릭 (DESIGN.md §6.1 기준 — 모두 채운다)**:
+TTFT cold/warm, Decode tps, Resident RAM, Swap used, Memory pressure, Page-in rate, OOM ceiling, Practical ceiling, Quality ceiling, JSON parse rate, PPL, KV @ turn 5/25/50, Recommended convo tokens, Thermal throttle, Drift.
+
+**작업 추적**:
+- 추적 단일 진실 원천: `swap-bench/analysis/REPORT.md` + Claude Code TaskList
+- 셀별 raw: `swap-bench/results/raw/<cell_id>/` (inference.jsonl, json_50.jsonl, kv_accumulation.jsonl, context_ceiling.jsonl, summary.json, meta.json)
+- 매트릭스: `swap-bench/results/csv/matrix.csv` (`scripts/aggregate.py`로 갱신)
+
+**절대 금지**:
+- "다 됐다 / 완료다"고 보고 — `aggregate.py` 실행 후 모든 cell × metric 칸 검증 전에는 안 됨
+- 한 메소드 (예: Ollama)만 채우고 다른 메소드를 기다리겠다고 미루기 — 셋업 미완이면 task로 명시
+- 메트릭 일부만 측정하고 cell "완료" 표시
+
+**Disk state caveat**: the original 397B 4-bit experts (209GB) are **not on this machine**. The directory `metal_infer/packed_experts/` currently holds **Qwen3-30B-A3B 4-bit** (≈15GB, 48 layers × 128 experts × ~6.75MB) — the directory name was reused from porting work. The 397B paper results remain valid; they were produced on the M3 Max. The 235B port files have been moved to Trash on 2026-05-06.
+
 ## Results
 
 ![Progress](progress.png)
@@ -19,7 +54,9 @@ The entire 209GB model streams from SSD through a custom Metal compute pipeline.
 
 *2-bit quantization produces `\name\` instead of `"name"` in JSON output, making tool calling unreliable. 4-bit is the production configuration.
 
-## Hardware
+## Original Benchmark Hardware (paper results)
+
+> Hardware described below is **not** the current machine. It is the M3 Max where the 4.36 tok/s @ 397B paper result was produced. See *Current Working Environment* above for the present machine.
 
 - **Machine**: MacBook Pro, Apple M3 Max
 - **Chip**: 16-core CPU (12P + 4E), 40-core GPU, 16-core ANE
