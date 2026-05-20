@@ -131,17 +131,30 @@ metal_infer/
   tokenizer.h          # C BPE tokenizer (single-header, 449 lines)
   main.m               # MoE-only benchmark
   Makefile             # Build system
-  extract_weights.py   # Creates model_weights.bin from safetensors
-  repack_experts_2bit.py  # 4-bit → 2-bit expert requantization
+  extract_weights.py   # 397B: non-expert weights → model_weights.bin
+  repack_experts_2bit.py  # 397B: 4-bit packed → 2-bit requantization
   train_predictor.py   # Expert routing prediction analysis
   model_weights.bin    # Non-expert weights (5.5GB, mmap'd)
   model_weights.json   # Tensor manifest
   vocab.bin            # Vocabulary for token decoding
   tokenizer.bin        # Pre-exported BPE tokenizer data
 
-repack_experts.py      # 4-bit expert packing from safetensors
+  # 30B port (Qwen3-30B-A3B-Thinking, MLX 4-bit source)
+  download_30b.py             # HF snapshot_download → qwen3_30b_src/
+  extract_weights_30b.py      # non-expert weights → model_weights.bin
+  repack_experts_30b.py       # MLX switch_mlp → packed_experts/layer_XX.bin (4-bit)
+  repack_experts_30b_2bit.py  # 4-bit packed → 2-bit (RMSE 0.008-0.011, f16 scales)
+
+  # 235B port (Qwen3-235B-A22B-Instruct, MLX 4-bit source)
+  download_235b.py             # HF snapshot_download → qwen3_235b_src/
+  extract_weights_235b.py      # non-expert weights → model_weights_235b.bin
+  repack_experts_235b.py       # safetensors → packed_experts_235b/ (4-bit, cross-shard)
+  repack_experts_235b_2bit.py  # safetensors → 2-bit direct (bf16 scales)
+
+repack_experts.py      # 397B: 4-bit expert packing from safetensors
 progress.py            # Results visualization (Q2/Q4 tracks)
 results.tsv            # Experiment log (58 experiments)
+port_16gb/             # 16GB M4 port docs: phase reports + handoff
 ```
 
 ## What We Tried (and What Worked)
