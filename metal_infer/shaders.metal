@@ -29,15 +29,20 @@
 using namespace metal;
 
 // ============================================================================
-// BFloat16 helpers
+// BFloat16 / Float16 helpers
 // ============================================================================
+// NOTE: For the Qwen3-30B port, MLX stores ALL scales/biases AND layer norm
+// weights as IEEE float16 (half), not bfloat16. To minimize shader churn we
+// redefine bf16_to_f32 here to actually perform half->float conversion via
+// Metal's built-in half type. The function name is kept for backwards compat
+// with all kernels in this file.
 
-inline float bf16_to_f32(uint16_t bf16) {
-    return as_type<float>(uint(bf16) << 16);
+inline float bf16_to_f32(uint16_t x) {
+    return float(as_type<half>(x));
 }
 
 inline uint16_t f32_to_bf16(float f) {
-    return uint16_t(as_type<uint>(f) >> 16);
+    return as_type<uint16_t>(half(f));
 }
 
 
@@ -1293,4 +1298,213 @@ kernel void moe_combine_residual(
     if (K > 7) moe += params[7] * expert_out7[tid];
 
     hidden_out[tid] = h_mid[tid] + moe + shared_gate * shared_out[tid];
+}
+
+
+// ============================================================================
+// Kernel 13: MoE combine + residual (no shared expert) — Qwen3-30B variant
+// ============================================================================
+// hidden_out[i] = h_mid[i] + sum_{k<K}(weights[k] * expert_out_k[i])
+// Unlike moe_combine_residual above, this has no shared expert gate (30B has
+// no shared expert). 8 expert output buffers always bound; weights[k]=0 for
+// unused slots lets us skip the K check cleanly.
+
+kernel void moe_combine_noshared(
+    device const float* h_mid       [[buffer(0)]],
+    device float*       hidden_out  [[buffer(1)]],
+    device const float* expert_out0 [[buffer(2)]],
+    device const float* expert_out1 [[buffer(3)]],
+    device const float* expert_out2 [[buffer(4)]],
+    device const float* expert_out3 [[buffer(5)]],
+    device const float* expert_out4 [[buffer(6)]],
+    device const float* expert_out5 [[buffer(7)]],
+    device const float* expert_out6 [[buffer(8)]],
+    device const float* expert_out7 [[buffer(9)]],
+    device const float* weights     [[buffer(10)]],  // [8] normalized routing weights (0 for inactive)
+    constant uint&      dim         [[buffer(11)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    if (tid >= dim) return;
+    float moe = 0.0f;
+    moe += weights[0] * expert_out0[tid];
+    moe += weights[1] * expert_out1[tid];
+    moe += weights[2] * expert_out2[tid];
+    moe += weights[3] * expert_out3[tid];
+    moe += weights[4] * expert_out4[tid];
+    moe += weights[5] * expert_out5[tid];
+    moe += weights[6] * expert_out6[tid];
+    moe += weights[7] * expert_out7[tid];
+    hidden_out[tid] = h_mid[tid] + moe;
+}
+
+
+// ============================================================================
+// Kernel 14: Full RoPE (rotates all HEAD_DIM dims) — Qwen3-30B variant
+// ============================================================================
+// Applies rotary position embedding to Q and K. Q has num_q_heads heads, K
+// has num_kv_heads heads. head_dim is the full rotary dim.
+//
+// Pair layout (Qwen3): pairs (x[i], x[i+half]) with half = head_dim / 2.
+// Uses precomputed cos/sin tables (one entry per half dim per position) to
+// avoid repeated powf/sincos on CPU.
+//
+// Dispatch: one threadgroup per (head, q_or_k), half-dim threads. We simply
+// dispatch a 1D grid over (num_q_heads + num_kv_heads) * half threads total.
+// The dispatcher passes pos; caller supplies cos[pos*half + i] and sin[pos*half + i].
+
+kernel void rope_apply(
+    device float*       q           [[buffer(0)]],  // [num_q_heads * head_dim]
+    device float*       k           [[buffer(1)]],  // [num_kv_heads * head_dim]
+    device const float* cos_tab     [[buffer(2)]],  // [max_seq * half_dim]
+    device const float* sin_tab     [[buffer(3)]],  // [max_seq * half_dim]
+    constant uint&      pos         [[buffer(4)]],
+    constant uint&      head_dim    [[buffer(5)]],
+    constant uint&      num_q_heads [[buffer(6)]],
+    constant uint&      num_kv_heads[[buffer(7)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint half_dim = head_dim / 2;
+    uint total_heads = num_q_heads + num_kv_heads;
+    uint total_threads = total_heads * half_dim;
+    if (tid >= total_threads) return;
+
+    uint head = tid / half_dim;
+    uint i    = tid % half_dim;
+
+    float c = cos_tab[pos * half_dim + i];
+    float s = sin_tab[pos * half_dim + i];
+
+    device float* x;
+    if (head < num_q_heads) {
+        x = q + head * head_dim;
+    } else {
+        x = k + (head - num_q_heads) * head_dim;
+    }
+    float x0 = x[i];
+    float x1 = x[i + half_dim];
+    x[i]            = x0 * c - x1 * s;
+    x[i + half_dim] = x0 * s + x1 * c;
+}
+
+
+// ============================================================================
+// Kernel 15: Q/K per-head RMS norm (30B) — in-place, one threadgroup per head
+// ============================================================================
+// Each threadgroup handles one head of head_dim=128 elements. Reads weight
+// as f16 (uint16_t via bf16_to_f32 alias).
+// Dispatch: num_heads threadgroups, 128 threads each.
+
+kernel void rms_norm_qk_head(
+    device float*          x          [[buffer(0)]],  // [num_heads * head_dim] in/out
+    device const uint16_t* weight     [[buffer(1)]],  // [head_dim] f16 (shared across heads)
+    constant uint&         head_dim   [[buffer(2)]],
+    constant float&        eps        [[buffer(3)]],
+    uint head [[threadgroup_position_in_grid]],
+    uint tid  [[thread_position_in_threadgroup]]
+) {
+    uint base = head * head_dim;
+
+    threadgroup float partial[128];
+    float v = (tid < head_dim) ? x[base + tid] : 0.0f;
+    partial[tid] = v * v;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    // Reduction (head_dim=128, one threadgroup)
+    if (tid < 64) partial[tid] += partial[tid + 64];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 32) partial[tid] += partial[tid + 32];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 16) partial[tid] += partial[tid + 16];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 8)  partial[tid] += partial[tid + 8];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 4)  partial[tid] += partial[tid + 4];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 2)  partial[tid] += partial[tid + 2];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 1)  partial[tid] += partial[tid + 1];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float inv_rms = rsqrt(partial[0] / float(head_dim) + eps);
+    if (tid < head_dim) {
+        float w = bf16_to_f32(weight[tid]);
+        x[base + tid] = v * inv_rms * w;
+    }
+}
+
+
+// ============================================================================
+// Kernel 1g: 8-bit affine dequant matvec (added 2026-05-13 for swap-bench 30 GB MoE cell)
+// ============================================================================
+// Packs 4 x 8-bit values per uint32. Each value is 0-255, dequantized as:
+//   val = uint8 * scale + bias  (same affine quantization, just 8-bit range)
+// Same group structure: group_size elements share one (scale, bias) pair.
+// packed_cols = in_dim / 4 (4 values per uint32, vs 8 for 4-bit, 16 for 2-bit)
+//
+// Q8 has no bit unpacking overhead vs Q4 (just 4 byte reads per word), so this
+// kernel is structurally simpler than dequant_matvec_4bit_v3 and is expected
+// to be compute-bound rather than dequant-bound. Per-expert size: ~5.0 MB
+// (vs Q4 2.6 MB, Q2 1.5 MB).
+
+kernel void dequant_matvec_8bit(
+    device const uint32_t* W_packed   [[buffer(0)]],  // [out_dim, in_dim/4]
+    device const uint16_t* scales     [[buffer(1)]],  // [out_dim, num_groups] bf16/fp16
+    device const uint16_t* biases     [[buffer(2)]],  // [out_dim, num_groups]
+    device const float*    x          [[buffer(3)]],  // [in_dim]
+    device float*          out        [[buffer(4)]],  // [out_dim]
+    constant uint&         out_dim    [[buffer(5)]],
+    constant uint&         in_dim     [[buffer(6)]],
+    constant uint&         group_size [[buffer(7)]],
+    uint tgid       [[threadgroup_position_in_grid]],
+    uint lid        [[thread_position_in_threadgroup]],
+    uint simd_lane  [[thread_index_in_simdgroup]],
+    uint simd_group [[simdgroup_index_in_threadgroup]]
+) {
+    uint row = tgid * ROWS_PER_TG + simd_group;
+    uint packed_cols = in_dim / 4;        // 4 values per uint32 for 8-bit
+    uint num_groups  = in_dim / group_size;
+
+    threadgroup float x_shared[4096];
+    for (uint i = lid; i < in_dim; i += 256) {
+        x_shared[i] = x[i];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (row >= out_dim) return;
+
+    device const uint32_t* w_row = W_packed + row * packed_cols;
+    device const uint16_t* s_row = scales + row * num_groups;
+    device const uint16_t* b_row = biases + row * num_groups;
+
+    float acc = 0.0f;
+
+    // Each lane processes strided columns (4 values per uint32, so
+    // packed_per_group = group_size / 4).
+    for (uint col = simd_lane; col < packed_cols; col += 32) {
+        uint g = col / (group_size / 4);
+        float scale = bf16_to_f32(s_row[g]);
+        float bias  = bf16_to_f32(b_row[g]);
+
+        uint32_t packed = w_row[col];
+        uint x_base = col * 4;
+
+        // Pre-compute scale*x and bias*x for FMA dequant+multiply (same trick
+        // as 4bit_v3 — reduces per-byte to: convert + FMA + add).
+        float sx0 = scale * x_shared[x_base + 0];  float bx0 = bias * x_shared[x_base + 0];
+        float sx1 = scale * x_shared[x_base + 1];  float bx1 = bias * x_shared[x_base + 1];
+        float sx2 = scale * x_shared[x_base + 2];  float bx2 = bias * x_shared[x_base + 2];
+        float sx3 = scale * x_shared[x_base + 3];  float bx3 = bias * x_shared[x_base + 3];
+
+        acc += fma(float((packed >>  0) & 0xFF), sx0, bx0);
+        acc += fma(float((packed >>  8) & 0xFF), sx1, bx1);
+        acc += fma(float((packed >> 16) & 0xFF), sx2, bx2);
+        acc += fma(float((packed >> 24) & 0xFF), sx3, bx3);
+    }
+
+    // SIMD reduction (same as 4bit_v3)
+    float sum = simd_sum(acc);
+    if (simd_lane == 0) {
+        // Need cross-SIMD-group reduction via threadgroup memory if ROWS_PER_TG > 1
+        // For this naive add, assume row-per-simdgroup mapping (no cross-group).
+        out[row] = sum;
+    }
 }

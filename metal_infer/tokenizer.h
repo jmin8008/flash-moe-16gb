@@ -18,7 +18,7 @@
 #include <stdbool.h>
 
 #define BPE_MAX_TOKEN_LEN 256
-#define BPE_MAX_PIECES 8192
+#define BPE_MAX_PIECES 32768
 
 typedef struct {
     char    *str;       // UTF-8 string (owned, null-terminated)
